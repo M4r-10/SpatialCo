@@ -1,3 +1,11 @@
 docs/ 
 
 .DS_STORE
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+bench/results/*.local.json
+bench/
