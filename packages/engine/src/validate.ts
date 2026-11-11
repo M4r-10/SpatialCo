@@ -1,8 +1,9 @@
 import { intervalOverlap, penetrationDepth, rectCorners, rectInsidePolygon, transformPoly } from "./geometry";
+import { doorSwing, wallFrame, windowBand } from "./openings";
 import { resolvePoses } from "./poses";
 import type { Pose } from "./poses";
 import type {
-  Basis, Category, Issue, ItemSpec, Layer, Placement, RoomGeometry, RuleId, Severity, ValidateOptions, ValidationResult, Vec2,
+  Basis, Category, ConfigProblem, Issue, ItemSpec, Layer, Placement, RoomGeometry, RuleId, Severity, ValidateOptions, ValidationResult, Vec2,
 } from "./types";
 
 export const DEFAULT_OPTIONS: ValidateOptions = { eps: 2 };
@@ -18,6 +19,8 @@ interface WorldSolid {
   walkable: boolean;
   overhead: boolean;
   category: Category;
+  /** Hangs on a wall rather than standing on the floor or on another item. */
+  onWall: boolean;
 }
 
 /** A clearance zone placed in the room. */
@@ -44,7 +47,7 @@ function toWorld(
       out.push({
         owner: p.id, id: s.id, corners: rectCorners(s.rect, pose.pos, pose.rotDeg),
         z0: pose.z + s.z0, z1: pose.z + s.z1, basis: s.basis, walkable: spec.walkable, overhead: !!s.overhead,
-        category: spec.category,
+        category: spec.category, onWall: pose.wall !== undefined,
       });
     }
   }
@@ -255,6 +258,51 @@ export function validate(
   }
   for (const [pair, c] of conflicts) {
     add({ rule: "CLEARANCE_CONFLICT", items: pair.split("+"), region: c.a.poly, basis: worst(worst(c.a.basis, c.b.basis), roomBasis) }, access);
+  }
+
+  // Doors and windows: malformed ones are reported, not silently skipped. The rest are checked below.
+  const validOpening = new Set<string>();
+  const configIssue = (key: string, config: ConfigProblem) =>
+    add({ rule: "ROOM_CONFIG", items: [key], config, basis: "confirmed" }, { layer: "physical", severity: "info" });
+  const checkOpening = (key: string, wall: number, offset: number, width: number, sizeOk: boolean): void => {
+    const f = wallFrame(room.outline, wall);
+    if (!f) return configIssue(key, "missing-wall");
+    if (!sizeOk) return configIssue(key, "invalid-size");
+    if (offset - width / 2 < -eps || offset + width / 2 > f.len + eps) return configIssue(key, "past-wall-end");
+    validOpening.add(key);
+  };
+  for (const d of room.doors ?? []) checkOpening(`door:${d.id}`, d.wall, d.offset, d.width, d.width > 0 && d.height > 0);
+  for (const w of room.windows ?? []) checkOpening(`window:${w.id}`, w.wall, w.offset, w.width, w.width > 0 && w.top > w.sill);
+
+  // DOOR_BLOCKED: anything in the area a door sweeps when it opens 90° into the room, up to the door's height.
+  for (const d of room.doors ?? []) {
+    if (!validOpening.has(`door:${d.id}`)) continue;
+    const swing = doorSwing(d, room.outline);
+    if (!swing) continue; // opens outward: nothing in the room to hit
+    const key = `door:${d.id}`;
+    for (const s of solids) {
+      if (intervalOverlap(0, d.height, s.z0, s.z1) < eps) continue;
+      if (penetrationDepth(swing, s.corners) < eps) continue;
+      add({ rule: "DOOR_BLOCKED", items: [s.owner, key], region: swing, basis: worst(s.basis, roomBasis) }, access);
+    }
+    for (const ob of room.obstacles) {
+      if (intervalOverlap(0, d.height, ob.z0, ob.z1) < eps) continue;
+      if (penetrationDepth(swing, rectCorners(ob.rect, ob.pos, ob.rotDeg)) < eps) continue;
+      add({ rule: "DOOR_BLOCKED", items: [`obstacle:${ob.id}`, key], region: swing, basis: roomBasis }, access);
+    }
+  }
+
+  // WINDOW_BLOCKED (advisory): standing furniture in front of a window, at window height.
+  // Wall-mounted items are covered by WALL_OPENING_CONFLICT instead.
+  for (const w of room.windows ?? []) {
+    if (!validOpening.has(`window:${w.id}`)) continue;
+    const band = windowBand(w, room.outline)!;
+    for (const s of solids) {
+      if (s.onWall) continue;
+      if (intervalOverlap(w.sill, w.top, s.z0, s.z1) < eps) continue;
+      if (penetrationDepth(band, s.corners) < eps) continue;
+      add({ rule: "WINDOW_BLOCKED", items: [s.owner, `window:${w.id}`], region: band, basis: worst(s.basis, roomBasis) }, { layer: "access", severity: "info" });
+    }
   }
 
   const sorted = [...issues.values()].sort(

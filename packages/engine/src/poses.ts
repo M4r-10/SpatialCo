@@ -1,4 +1,5 @@
 import { rectCorners } from "./geometry";
+import { onWall, wallFrame } from "./openings";
 import type { ItemId, ItemSpec, Placement, RoomGeometry, UnsupportedReason, Vec2 } from "./types";
 
 /** An item whose world pose is known. */
@@ -57,23 +58,19 @@ export function resolvePoses(
         return { ok: true, pos: p.pos, rotDeg: p.rotDeg, z: 0 };
 
       case "wall": {
-        const n = room.outline.length;
-        const a = room.outline[base.wall], b = room.outline[(base.wall + 1) % n];
         const cause = `wall:${base.wall}`;
-        if (!a || !b) return { ok: false, reason: "missing-wall", cause };
-        const len = Math.hypot(b.x - a.x, b.y - a.y);
-        if (len < 1) return { ok: false, reason: "missing-wall", cause };
+        const frame = wallFrame(room.outline, base.wall);
+        if (!frame) return { ok: false, reason: "missing-wall", cause };
+        const { n: nrm, len } = frame;
         const spec = specOf(p);
         const depth = spec.params.d?.value;
         if (depth === undefined) throw new Error(`Wall-mounted spec "${spec.specId}" needs a "d" (depth) param`);
-        const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
-        const nx = -uy, ny = ux; // inward normal: the outline is counter-clockwise
         const halfW = Math.max(...spec.solids.map((s) => Math.abs(s.rect.cx) + s.rect.w / 2));
         return {
           ok: true,
           // Back flush with the wall; the front (local -y) faces along the inward normal.
-          pos: { x: a.x + ux * base.offset + (nx * depth) / 2, y: a.y + uy * base.offset + (ny * depth) / 2 },
-          rotDeg: (Math.atan2(nx, -ny) * 180) / Math.PI,
+          pos: onWall(frame, base.offset, depth / 2),
+          rotDeg: (Math.atan2(nrm.x, -nrm.y) * 180) / Math.PI,
           z: base.mountZ,
           wall: { index: base.wall, offset: base.offset, halfW, len },
         };

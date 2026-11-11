@@ -118,8 +118,25 @@ export interface Obstacle {
   z1: Mm;
 }
 
-/** `offset` is along the wall (outline edge) to the opening's centre. */
-export interface Door { id: string; wall: number; offset: Mm; width: Mm; height: Mm }
+/**
+ * A door in a wall (outline edge). `offset` is along the wall from the edge's start to the opening's centre.
+ *
+ * `hinge` is as seen from inside the room, facing the wall. The outline is counter-clockwise, so the room's
+ * left-hand side along an edge's direction is the interior: facing the wall you are looking at it from that
+ * side, and "left" is toward the END of the edge. `swing: "out"` opens away from the room, so it sweeps
+ * nothing inside it.
+ */
+export interface Door {
+  id: string;
+  wall: number;
+  offset: Mm;
+  width: Mm;
+  height: Mm;
+  hinge: "left" | "right";
+  swing: "in" | "out";
+  /** Where people come in. Used by the walkway rule. */
+  entrance: boolean;
+}
 export interface Window { id: string; wall: number; offset: Mm; width: Mm; sill: Mm; top: Mm }
 
 export interface RoomGeometry {
@@ -135,7 +152,10 @@ export interface RoomGeometry {
 
 export type RuleId =
   | "COLLISION" | "LOW_CLEARANCE" | "OUT_OF_ROOM" | "UNSUPPORTED" | "WALL_OPENING_CONFLICT"
-  | "ACCESS_BLOCKED" | "CLEARANCE_CONFLICT";
+  | "ACCESS_BLOCKED" | "CLEARANCE_CONFLICT" | "DOOR_BLOCKED" | "WINDOW_BLOCKED" | "ROOM_CONFIG";
+
+/** What is wrong with a door or window definition (ROOM_CONFIG). */
+export type ConfigProblem = "missing-wall" | "invalid-size" | "past-wall-end";
 
 /**
  * Why an item has no valid support. `cascade` means its own support is the
@@ -163,6 +183,8 @@ export interface Issue {
   reason?: UnsupportedReason;
   /** ACCESS_BLOCKED only: `<itemId>/<zoneId>`, the zone that is blocked. The other entry in `items` is what blocks it (an item, `obstacle:<id>`, or `wall`). */
   zone?: string;
+  /** ROOM_CONFIG only. */
+  config?: ConfigProblem;
   /** UNSUPPORTED only: the root cause (a deleted support's id, the lowest id in a cycle, ...). */
   cause?: string;
 }

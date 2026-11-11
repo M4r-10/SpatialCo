@@ -225,7 +225,8 @@ describe("wall-mounted items (spec 33-37, 39)", () => {
   });
 
   it("35: a shelf over a door's opening conflicts, and one above the door height does not", () => {
-    const r = room({ doors: [{ id: "d1", wall: 0, offset: 2000, width: 900, height: 2000 }] });
+    // The door opens outward here so only the opening conflict is in play; DOOR_BLOCKED has its own tests.
+    const r = room({ doors: [{ id: "d1", wall: 0, offset: 2000, width: 900, height: 2000, hinge: "left", swing: "out", entrance: true }] });
     expect(rules(validate(r, [wall("shelf", 0, 2000, 1500)], s))).toEqual(["WALL_OPENING_CONFLICT:door:d1+shelf"]);
     expect(rules(validate(r, [wall("shelf", 0, 2000, 2050)], s))).toEqual([]);
   });
