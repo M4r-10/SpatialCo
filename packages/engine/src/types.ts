@@ -45,23 +45,43 @@ export interface Param {
   source: ParamSource;
 }
 
+/** The top of one of an item's solids, where other items can sit. `z` is relative to the item's base. */
+export interface SupportSurface {
+  id: string;
+  rect: LocalRect;
+  z: Mm;
+  basis: Basis;
+}
+
 /** Immutable description of a product variant, built by a category template. */
 export interface ItemSpec {
   specId: string;
   category: Category;
   params: Record<string, Param>;
   solids: Solid[];
+  /** Tops that other items can be stacked on. Absent means none. */
+  surfaces?: SupportSurface[];
   /** Rugs and mats: ignored by collision (and, later, walkways). */
   walkable: boolean;
 }
 
+/** What an item rests on. */
+export type Base =
+  | { kind: "floor" }
+  /** Sits on a surface of another item. `pos`/`rotDeg` are then in the support's local frame. */
+  | { kind: "on"; supportId: ItemId; surfaceId: string }
+  /** Hangs on a wall (outline edge index). `pos`/`rotDeg` are ignored: the pose is derived. */
+  | { kind: "wall"; wall: number; /** along the wall, to the item centre */ offset: Mm; /** bottom edge height */ mountZ: Mm };
+
 export interface Placement {
   id: ItemId;
   specId: string;
-  /** Item centre in the room frame, mm. */
+  /** Item centre in the room frame (floor), or the support's local frame (`on`), mm. */
   pos: Vec2;
   /** Counter-clockwise degrees. The item's front faces local -y. */
   rotDeg: number;
+  /** Defaults to the floor. */
+  base?: Base;
 }
 
 export interface Obstacle {
@@ -73,6 +93,10 @@ export interface Obstacle {
   z1: Mm;
 }
 
+/** `offset` is along the wall (outline edge) to the opening's centre. */
+export interface Door { id: string; wall: number; offset: Mm; width: Mm; height: Mm }
+export interface Window { id: string; wall: number; offset: Mm; width: Mm; sill: Mm; top: Mm }
+
 export interface RoomGeometry {
   /** Counter-clockwise polygon. Walls are axis-aligned in practice, but nothing here requires it. */
   outline: Vec2[];
@@ -80,9 +104,18 @@ export interface RoomGeometry {
   /** `estimated` room geometry makes every result unconfirmed. */
   basis: "verified" | "user-confirmed" | "estimated";
   obstacles: Obstacle[];
+  doors?: Door[];
+  windows?: Window[];
 }
 
-export type RuleId = "COLLISION" | "LOW_CLEARANCE" | "OUT_OF_ROOM";
+export type RuleId = "COLLISION" | "LOW_CLEARANCE" | "OUT_OF_ROOM" | "UNSUPPORTED" | "WALL_OPENING_CONFLICT";
+
+/**
+ * Why an item has no valid support. `cascade` means its own support is the
+ * problem one: `cause` then names the item or wall at the root.
+ */
+export type UnsupportedReason =
+  | "missing-support" | "missing-surface" | "off-surface" | "cycle" | "cascade" | "missing-wall";
 
 export interface Issue {
   /** Stable across runs: rule + sorted item ids + solid ids. */
@@ -99,6 +132,10 @@ export interface Issue {
   /** What the item needs. */
   required?: Mm;
   basis: Basis;
+  /** UNSUPPORTED only. */
+  reason?: UnsupportedReason;
+  /** UNSUPPORTED only: the root cause (a deleted support's id, the lowest id in a cycle, ...). */
+  cause?: string;
 }
 
 export interface ValidateOptions {

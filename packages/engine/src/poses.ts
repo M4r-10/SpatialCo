@@ -1,0 +1,130 @@
+import { rectCorners } from "./geometry";
+import type { ItemId, ItemSpec, Placement, RoomGeometry, UnsupportedReason, Vec2 } from "./types";
+
+/** An item whose world pose is known. */
+export interface ResolvedPose {
+  ok: true;
+  pos: Vec2;
+  rotDeg: number;
+  /** Height of the item's base above the floor. */
+  z: number;
+  /** Set for wall-mounted items. */
+  wall?: { index: number; offset: number; halfW: number; len: number };
+  /** The pose is known but the item's centre is past the edge of its surface. */
+  offSurface?: { supportId: ItemId };
+}
+
+/** An item with no valid support, so no world pose. Geometry rules skip it. */
+export interface UnresolvedPose {
+  ok: false;
+  reason: UnsupportedReason;
+  cause: string;
+}
+
+export type Pose = ResolvedPose | UnresolvedPose;
+
+const localToWorld = (local: Vec2, pos: Vec2, rotDeg: number): Vec2 =>
+  rectCorners({ cx: local.x, cy: local.y, w: 0, d: 0 }, pos, rotDeg)[0]!;
+
+/**
+ * Turns every placement's stored pose into a world pose.
+ *
+ * Stacked items are stored in their support's frame, so the world pose is
+ * derived by walking down the support chain. The walk is iterative with a
+ * visited set, so a cycle (two roommates concurrently stacking A on B and B
+ * on A) terminates and flags every member instead of looping. Missing
+ * supports and everything resting on them are returned as unresolved. The
+ * result does not depend on the order of `placements`.
+ */
+export function resolvePoses(
+  placements: readonly Placement[],
+  specs: ReadonlyMap<string, ItemSpec>,
+  room: RoomGeometry,
+  eps = 2,
+): Map<ItemId, Pose> {
+  const byId = new Map(placements.map((p) => [p.id, p]));
+  const memo = new Map<ItemId, Pose>();
+  const specOf = (p: Placement): ItemSpec => {
+    const s = specs.get(p.specId);
+    if (!s) throw new Error(`Placement "${p.id}" refers to unknown spec "${p.specId}"`);
+    return s;
+  };
+
+  const resolveOne = (p: Placement, parent: Pose | undefined): Pose => {
+    const base = p.base ?? { kind: "floor" as const };
+    switch (base.kind) {
+      case "floor":
+        return { ok: true, pos: p.pos, rotDeg: p.rotDeg, z: 0 };
+
+      case "wall": {
+        const n = room.outline.length;
+        const a = room.outline[base.wall], b = room.outline[(base.wall + 1) % n];
+        const cause = `wall:${base.wall}`;
+        if (!a || !b) return { ok: false, reason: "missing-wall", cause };
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len < 1) return { ok: false, reason: "missing-wall", cause };
+        const spec = specOf(p);
+        const depth = spec.params.d?.value;
+        if (depth === undefined) throw new Error(`Wall-mounted spec "${spec.specId}" needs a "d" (depth) param`);
+        const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+        const nx = -uy, ny = ux; // inward normal: the outline is counter-clockwise
+        const halfW = Math.max(...spec.solids.map((s) => Math.abs(s.rect.cx) + s.rect.w / 2));
+        return {
+          ok: true,
+          // Back flush with the wall; the front (local -y) faces along the inward normal.
+          pos: { x: a.x + ux * base.offset + (nx * depth) / 2, y: a.y + uy * base.offset + (ny * depth) / 2 },
+          rotDeg: (Math.atan2(nx, -ny) * 180) / Math.PI,
+          z: base.mountZ,
+          wall: { index: base.wall, offset: base.offset, halfW, len },
+        };
+      }
+
+      case "on": {
+        if (!parent) return { ok: false, reason: "missing-support", cause: base.supportId };
+        if (!parent.ok) return { ok: false, reason: "cascade", cause: parent.cause };
+        const support = byId.get(base.supportId)!;
+        const surface = specOf(support).surfaces?.find((s) => s.id === base.surfaceId);
+        if (!surface) return { ok: false, reason: "missing-surface", cause: base.supportId };
+        const r = surface.rect;
+        const onSurface =
+          Math.abs(p.pos.x - r.cx) <= r.w / 2 + eps && Math.abs(p.pos.y - r.cy) <= r.d / 2 + eps;
+        return {
+          ok: true,
+          pos: localToWorld(p.pos, parent.pos, parent.rotDeg),
+          rotDeg: parent.rotDeg + p.rotDeg,
+          z: parent.z + surface.z,
+          ...(!onSurface && { offSurface: { supportId: base.supportId } }),
+        };
+      }
+    }
+  };
+
+  for (const p of placements) specOf(p); // fail loudly on an unknown spec, whatever the base
+
+  for (const start of placements) {
+    if (memo.has(start.id)) continue;
+    // Follow the support chain down until it ends, reaches a known item, or repeats.
+    const path: Placement[] = [];
+    const seen = new Set<ItemId>();
+    let cur: Placement | undefined = start;
+    while (cur && !memo.has(cur.id)) {
+      if (seen.has(cur.id)) {
+        const at = cur.id;
+        const members = path.splice(path.findIndex((q) => q.id === at));
+        const root = members.map((m) => m.id).sort()[0]!; // same answer from any starting point
+        for (const m of members) memo.set(m.id, { ok: false, reason: "cycle", cause: root });
+        break;
+      }
+      seen.add(cur.id);
+      path.push(cur);
+      cur = cur.base?.kind === "on" ? byId.get(cur.base.supportId) : undefined;
+    }
+    // Resolve from the bottom of the chain up, so each item sees its support's pose.
+    for (let i = path.length - 1; i >= 0; i--) {
+      const p = path[i]!;
+      const parent = p.base?.kind === "on" ? memo.get(p.base.supportId) : undefined;
+      memo.set(p.id, resolveOne(p, parent));
+    }
+  }
+  return memo;
+}

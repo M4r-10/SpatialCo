@@ -1,4 +1,4 @@
-import type { Basis, Category, ItemSpec, Param, ParamSource, Solid } from "./types";
+import type { Basis, Category, ItemSpec, Param, ParamSource, Solid, SupportSurface } from "./types";
 
 /** Convenience for building params. Anything not given a source is a template default. */
 export const confirmed = (value: number): Param => ({ value, source: "user-confirmed" });
@@ -28,6 +28,10 @@ function box(id: string, w: number, d: number, z0: number, z1: number, basis: Ba
 }
 
 type Extra = Record<string, Param>;
+
+const SURFACE_CATEGORIES: ReadonlySet<Category> = new Set<Category>([
+  "desk", "dresser", "wardrobe", "fridge", "microwave", "storage", "shelf", "other",
+]);
 
 /**
  * Builds an item's collision solids from its confirmed dimensions plus a few
@@ -97,5 +101,10 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
       solids = [box("body", W, D, 0, H, basisOf(w, d, h))];
   }
 
-  return { specId, category, params, solids, walkable: category === "rug" };
+  // Things you can put stuff on: the footprint at the item's full height.
+  const surfaces: SupportSurface[] = SURFACE_CATEGORIES.has(category)
+    ? [{ id: "top", rect: { cx: 0, cy: 0, w: W, d: D }, z: H, basis: basisOf(w, d, h) }]
+    : [];
+
+  return { specId, category, params, solids, surfaces, walkable: category === "rug" };
 }

@@ -1,4 +1,6 @@
 import { intervalOverlap, penetrationDepth, rectCorners, rectInsidePolygon } from "./geometry";
+import { resolvePoses } from "./poses";
+import type { Pose } from "./poses";
 import type {
   Basis, Issue, ItemSpec, Placement, RoomGeometry, RuleId, ValidateOptions, ValidationResult, Vec2,
 } from "./types";
@@ -17,15 +19,18 @@ interface WorldSolid {
   overhead: boolean;
 }
 
-function toWorld(placements: Placement[], specs: ReadonlyMap<string, ItemSpec>): WorldSolid[] {
+function toWorld(
+  placements: Placement[], specs: ReadonlyMap<string, ItemSpec>, poses: ReadonlyMap<string, Pose>,
+): WorldSolid[] {
   const out: WorldSolid[] = [];
   for (const p of placements) {
-    const spec = specs.get(p.specId);
-    if (!spec) throw new Error(`Placement "${p.id}" refers to unknown spec "${p.specId}"`);
+    const spec = specs.get(p.specId)!; // resolvePoses already rejected unknown specs
+    const pose = poses.get(p.id);
+    if (!pose?.ok) continue; // no valid support: where it is can't be known, so geometry rules skip it
     for (const s of spec.solids) {
       out.push({
-        owner: p.id, id: s.id, corners: rectCorners(s.rect, p.pos, p.rotDeg),
-        z0: s.z0, z1: s.z1, basis: s.basis, walkable: spec.walkable, overhead: !!s.overhead,
+        owner: p.id, id: s.id, corners: rectCorners(s.rect, pose.pos, pose.rotDeg),
+        z0: pose.z + s.z0, z1: pose.z + s.z1, basis: s.basis, walkable: spec.walkable, overhead: !!s.overhead,
       });
     }
   }
@@ -48,7 +53,8 @@ export function validate(
   const { eps } = { ...DEFAULT_OPTIONS, ...options };
   // Estimated room geometry taints every result, because "fits" is only as good as the walls.
   const roomBasis: Basis = room.basis === "estimated" ? "unconfirmed" : "confirmed";
-  const solids = toWorld(placements, specs).filter((s) => !s.walkable); // rugs never collide
+  const poses = resolvePoses(placements, specs, room, eps);
+  const solids = toWorld(placements, specs, poses).filter((s) => !s.walkable); // rugs never collide
   const issues = new Map<string, Issue>();
 
   const add = (issue: Omit<Issue, "id" | "layer" | "severity"> & { items: string[] }): void => {
@@ -127,6 +133,47 @@ export function validate(
         rule: "LOW_CLEARANCE", items: [s.owner, "ceiling"], region: s.corners,
         measured: room.ceiling, required: s.z1, basis: worst(s.basis, roomBasis),
       });
+    }
+  }
+
+  // Support: missing, circular, cascaded from a broken support, or balanced off the edge.
+  for (const p of placements) {
+    const pose = poses.get(p.id)!;
+    if (!pose.ok) {
+      add({ rule: "UNSUPPORTED", items: [p.id], reason: pose.reason, cause: pose.cause, basis: "confirmed" });
+    } else if (pose.offSurface) {
+      const base = p.base as Extract<Placement["base"], { kind: "on" }>;
+      const surface = specs.get(placements.find((q) => q.id === base.supportId)!.specId)!.surfaces!
+        .find((x) => x.id === base.surfaceId)!;
+      add({
+        rule: "UNSUPPORTED", items: [p.id], reason: "off-surface", cause: pose.offSurface.supportId,
+        basis: worst(surface.basis, roomBasis),
+      });
+    }
+  }
+
+  // Wall-mounted items: must fit along their wall segment and stay clear of doors and windows.
+  for (const p of placements) {
+    const pose = poses.get(p.id)!;
+    if (!pose.ok || !pose.wall) continue;
+    const mine = solids.filter((s) => s.owner === p.id);
+    if (mine.length === 0) continue;
+    const { index, offset, halfW, len } = pose.wall;
+    const basis = mine.reduce<Basis>((acc, s) => worst(acc, s.basis), roomBasis);
+    const from = offset - halfW, to = offset + halfW;
+    if (from < -eps || to > len + eps) {
+      add({ rule: "OUT_OF_ROOM", items: [p.id], region: mine[0]!.corners, basis });
+    }
+    const zLo = Math.min(...mine.map((s) => s.z0)), zHi = Math.max(...mine.map((s) => s.z1));
+    const openings = [
+      ...(room.doors ?? []).map((o) => ({ ...o, key: `door:${o.id}`, lo: 0, hi: o.height })),
+      ...(room.windows ?? []).map((o) => ({ ...o, key: `window:${o.id}`, lo: o.sill, hi: o.top })),
+    ];
+    for (const o of openings) {
+      if (o.wall !== index) continue;
+      if (intervalOverlap(from, to, o.offset - o.width / 2, o.offset + o.width / 2) < eps) continue;
+      if (intervalOverlap(zLo, zHi, o.lo, o.hi) < eps) continue;
+      add({ rule: "WALL_OPENING_CONFLICT", items: [p.id, o.key], region: mine[0]!.corners, basis });
     }
   }
 
