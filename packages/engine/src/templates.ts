@@ -1,4 +1,12 @@
-import type { Basis, Category, ItemSpec, Param, ParamSource, Solid, SupportSurface } from "./types";
+import { rectPoly, sectorPoly } from "./geometry";
+import type { Basis, Category, ClearanceZone, ItemSpec, Param, ParamSource, Solid, SupportSurface, ZoneKind } from "./types";
+
+/** How deep each kind of zone is where the item doesn't say (mm), and how high a seated person reaches. */
+export const ZONE_DEFAULTS = { seatingDepth: 750, bedAccessDepth: 600, frontAccessDepth: 600, seatedHeadroom: 1300 } as const;
+
+const EXCLUSIVE: Record<ZoneKind, boolean> = {
+  drawer: true, "door-swing": true, seating: true, "bed-access": false, "front-access": false,
+};
 
 /** Convenience for building params. Anything not given a source is a template default. */
 export const confirmed = (value: number): Param => ({ value, source: "user-confirmed" });
@@ -49,6 +57,11 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
   const params: Record<string, Param> = { w, d, h, ...extra };
   const W = w.value, D = d.value, H = h.value;
   let solids: Solid[];
+  const zones: ClearanceZone[] = [];
+  const zone = (
+    id: string, kind: ZoneKind, poly: ClearanceZone["poly"], z1: number, basis: Basis, allowedOccupants: Category[] = [],
+  ): void => { zones.push({ id, kind, poly, z0: 0, z1, allowedOccupants, exclusive: EXCLUSIVE[kind], basis }); };
+  const front = (depth: number, width: number) => rectPoly({ cx: 0, cy: -D / 2 - depth / 2, w: width, d: depth });
 
   switch (category) {
     case "desk": {
@@ -64,6 +77,8 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
         const off = W / 2 - pedW / 2;
         solids.push(box("pedestal-l", pedW, D, 0, kneeH.value, b, -off), box("pedestal-r", pedW, D, 0, kneeH.value, b, off));
       }
+      // Where the person sits: in front of the knee space, up to seated head height.
+      if (kneeW.value > 0) zone("seating", "seating", front(ZONE_DEFAULTS.seatingDepth, kneeW.value), ZONE_DEFAULTS.seatedHeadroom, b, ["chair"]);
       break;
     }
     case "chair": {
@@ -95,6 +110,44 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
       params.loftClear = loftClear;
       const lc = Math.min(loftClear.value, H - 1);
       solids = [box("platform", W, D, lc, H, basisOf(w, d, h, loftClear), 0, 0, lc > 0)];
+      // You get in from a long side: the front if the bed is wider than deep, otherwise the left.
+      const ad = ZONE_DEFAULTS.bedAccessDepth;
+      const side = W >= D ? front(ad, W) : rectPoly({ cx: -W / 2 - ad / 2, cy: 0, w: ad, d: D });
+      zone("access", "bed-access", side, H, basisOf(w, d, h));
+      break;
+    }
+    case "dresser": {
+      // Drawers pull out of the front. Listings rarely say how far, so this is usually a guess.
+      const drawerDepth = extra.drawerDepth ?? defaulted(D * 0.8);
+      params.drawerDepth = drawerDepth;
+      solids = [box("body", W, D, 0, H, basisOf(w, d, h))];
+      zone("drawers", "drawer", front(drawerDepth.value, W), H, basisOf(w, d, h, drawerDepth));
+      break;
+    }
+    case "wardrobe": {
+      // Each door swings a quarter circle from its hinge at the front face. Outer doors hinge at the outer edge.
+      const doors = extra.doors ?? defaulted(2);
+      const doorW = extra.doorW ?? defaulted(W / doors.value);
+      params.doors = doors;
+      params.doorW = doorW;
+      solids = [box("body", W, D, 0, H, basisOf(w, d, h))];
+      const zb = basisOf(w, d, h, doors, doorW);
+      for (let i = 0; i < doors.value; i++) {
+        // Doors tile the front in equal slots; `doorW` is how far each leaf swings. They normally match,
+        // but if a listing's leaf is wider than its slot the hinges stay on the wardrobe and the sweeps overlap.
+        const slot = W / doors.value;
+        const hingeLeft = i < doors.value / 2;
+        const hx = hingeLeft ? -W / 2 + i * slot : -W / 2 + (i + 1) * slot;
+        const hinge = { x: hx, y: -D / 2 };
+        // Left-hinged: closed along +x, opens to -y (angle 0 down to -90). Right-hinged: 180 to 270.
+        zone(`door-${i}`, "door-swing", sectorPoly(hinge, doorW.value, hingeLeft ? -90 : 180, hingeLeft ? 0 : 270), H, zb);
+      }
+      break;
+    }
+    case "fridge":
+    case "storage": {
+      solids = [box("body", W, D, 0, H, basisOf(w, d, h))];
+      zone("front", "front-access", front(ZONE_DEFAULTS.frontAccessDepth, W), H, basisOf(w, d, h));
       break;
     }
     default:
@@ -106,5 +159,5 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
     ? [{ id: "top", rect: { cx: 0, cy: 0, w: W, d: D }, z: H, basis: basisOf(w, d, h) }]
     : [];
 
-  return { specId, category, params, solids, surfaces, walkable: category === "rug" };
+  return { specId, category, params, solids, surfaces, zones, walkable: category === "rug" };
 }

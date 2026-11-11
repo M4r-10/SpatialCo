@@ -45,6 +45,29 @@ export interface Param {
   source: ParamSource;
 }
 
+export type ZoneKind = "drawer" | "door-swing" | "seating" | "bed-access" | "front-access";
+
+/**
+ * Space an item needs free in order to be used: drawers pulling out, a door
+ * swinging, a chair pushed back. Zones are where the item *is used*, not
+ * where it *is*, so a chair tucked under a desk is not a collision but a bed
+ * inside the desk's seating zone makes the desk unusable.
+ */
+export interface ClearanceZone {
+  id: string;
+  kind: ZoneKind;
+  /** Convex, counter-clockwise, in the item's local frame (a rectangle, or a pie slice for door swings). */
+  poly: Vec2[];
+  /** Height range above the item's base. */
+  z0: Mm;
+  z1: Mm;
+  /** Categories that may stand in the zone without blocking it (a desk's seating zone allows a chair). */
+  allowedOccupants: Category[];
+  /** In-use space that two different items cannot share (drawers, doors, seating). */
+  exclusive: boolean;
+  basis: Basis;
+}
+
 /** The top of one of an item's solids, where other items can sit. `z` is relative to the item's base. */
 export interface SupportSurface {
   id: string;
@@ -61,6 +84,8 @@ export interface ItemSpec {
   solids: Solid[];
   /** Tops that other items can be stacked on. Absent means none. */
   surfaces?: SupportSurface[];
+  /** Use-clearance zones. Absent means none. */
+  zones?: ClearanceZone[];
   /** Rugs and mats: ignored by collision (and, later, walkways). */
   walkable: boolean;
 }
@@ -108,7 +133,9 @@ export interface RoomGeometry {
   windows?: Window[];
 }
 
-export type RuleId = "COLLISION" | "LOW_CLEARANCE" | "OUT_OF_ROOM" | "UNSUPPORTED" | "WALL_OPENING_CONFLICT";
+export type RuleId =
+  | "COLLISION" | "LOW_CLEARANCE" | "OUT_OF_ROOM" | "UNSUPPORTED" | "WALL_OPENING_CONFLICT"
+  | "ACCESS_BLOCKED" | "CLEARANCE_CONFLICT";
 
 /**
  * Why an item has no valid support. `cascade` means its own support is the
@@ -134,6 +161,8 @@ export interface Issue {
   basis: Basis;
   /** UNSUPPORTED only. */
   reason?: UnsupportedReason;
+  /** ACCESS_BLOCKED only: `<itemId>/<zoneId>`, the zone that is blocked. The other entry in `items` is what blocks it (an item, `obstacle:<id>`, or `wall`). */
+  zone?: string;
   /** UNSUPPORTED only: the root cause (a deleted support's id, the lowest id in a cycle, ...). */
   cause?: string;
 }

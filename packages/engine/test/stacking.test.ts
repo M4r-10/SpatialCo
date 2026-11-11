@@ -183,16 +183,16 @@ describe("wall-mounted items (spec 33-37, 39)", () => {
   const dresser = spec("dresser", "dresser", 1000, 500, 900);
   const wardrobe = spec("wardrobe", "wardrobe", 1000, 500, 1600);
   const s = specsOf(shelf, dresser, wardrobe, ...base.values());
-  // Floor items against the same wall: centre y = depth / 2.
+  // Floor items against the same wall: centre y = depth / 2, rotated 180° so their fronts face the room.
 
   it("33/34: a shelf at 1500 clears a 900 dresser but hits a 1600 wardrobe", () => {
-    expect(rules(validate(room(), [floor("dresser", 2000, 250), wall("shelf", 0, 2000, 1500)], s))).toEqual([]);
-    expect(rules(validate(room(), [floor("wardrobe", 2000, 250), wall("shelf", 0, 2000, 1500)], s)))
+    expect(rules(validate(room(), [floor("dresser", 2000, 250, 180), wall("shelf", 0, 2000, 1500)], s))).toEqual([]);
+    expect(rules(validate(room(), [floor("wardrobe", 2000, 250, 180), wall("shelf", 0, 2000, 1500)], s)))
       .toEqual(["COLLISION:shelf+wardrobe"]);
   });
 
   it("33/34: the shelf must also be over the item along the wall to hit it", () => {
-    expect(rules(validate(room(), [floor("wardrobe", 3200, 250), wall("shelf", 0, 1000, 1500)], s))).toEqual([]);
+    expect(rules(validate(room(), [floor("wardrobe", 3200, 250, 180), wall("shelf", 0, 1000, 1500)], s))).toEqual([]);
   });
 
   it("every wall faces into the room, flush, and inside it (4 walls, rectangular room)", () => {

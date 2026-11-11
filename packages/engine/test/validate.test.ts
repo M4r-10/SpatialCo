@@ -27,7 +27,8 @@ describe("COLLISION", () => {
 
   it("does not collide items that overlap in plan but not in height", () => {
     const s = specsOf(box("a", 1000, 1000, 500), buildSpec("b", "bed", dims(1000, 1000, 600), { loftClear: confirmed(500) }));
-    expect(rules(validate(room(), [at("a", 1000, 1000), at("b", 1000, 1000)], s))).toEqual([]);
+    // Centred in the room so the bed's access zone is inside it: this test is about height only.
+    expect(rules(validate(room(), [at("a", 2000, 2000), at("b", 2000, 2000)], s))).toEqual([]);
   });
 
   it("uses oriented shapes, not bounding boxes", () => {
@@ -81,7 +82,9 @@ describe("COLLISION", () => {
   it("reports one issue per pair even when many solids overlap", () => {
     const desk = buildSpec("desk", "desk", dims(1400, 700, 750), { kneeH: confirmed(700), kneeW: confirmed(1000) });
     const s = specsOf(desk, box("a", 3000, 3000, 2000));
-    expect(rules(validate(room(), [at("desk", 2000, 2000), at("a", 2000, 2000)], s))).toEqual(["COLLISION:a+desk"]);
+    const r = validate(room(), [at("desk", 2000, 2000), at("a", 2000, 2000)], s);
+    expect(r.issues.filter((i) => i.rule === "COLLISION").map((i) => i.id)).toEqual(["COLLISION:a+desk"]);
+    expect(rules(r)).toContain("ACCESS_BLOCKED:a+desk"); // the giant box also stands in the desk's seating zone
   });
 });
 
@@ -123,8 +126,9 @@ describe("chair under desk", () => {
 
 describe("furniture under a loft bed", () => {
   const loft = buildSpec("loft", "bed", dims(1000, 2000, 1900), { loftClear: confirmed(1500) });
-  const under = (h: number, x = 1000) =>
-    validate(room(), [at("loft", 1000, 2000), at("dr", x, 2000)], specsOf(loft, box("dr", 600, 400, h)));
+  // The loft spans x 700..1700, leaving 700 mm to the left wall for getting in (the bed needs 600).
+  const under = (h: number, x = 1200) =>
+    validate(room(), [at("loft", 1200, 2000), at("dr", x, 2000)], specsOf(loft, box("dr", 600, 400, h)));
 
   it("allows a dresser shorter than the clearance", () => {
     expect(rules(under(1400))).toEqual([]);
@@ -133,9 +137,9 @@ describe("furniture under a loft bed", () => {
     expect(under(1550).issues[0]).toMatchObject({ rule: "LOW_CLEARANCE", items: ["dr", "loft"], measured: 1500, required: 1550 });
   });
   it("applies when the dresser is only half under the platform, and not when it is clear of it", () => {
-    expect(rules(under(1550, 1500))).toEqual(["LOW_CLEARANCE:dr+loft"]);
-    expect(rules(under(1550, 1900))).toEqual([]);
-    expect(rules(under(1400, 1500))).toEqual([]);
+    expect(rules(under(1550, 1700))).toEqual(["LOW_CLEARANCE:dr+loft"]);
+    expect(rules(under(1550, 2100))).toEqual([]);
+    expect(rules(under(1400, 1700))).toEqual([]);
   });
 });
 

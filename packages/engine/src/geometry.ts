@@ -40,6 +40,37 @@ export function rectCorners(rect: LocalRect, pos: Vec2, rotDeg: number): Vec2[] 
   return local.map((p) => ({ x: pos.x + p.x * c - p.y * s, y: pos.y + p.x * s + p.y * c }));
 }
 
+/** Places a local polygon in the room: rotate about the item centre, then translate. Keeps vertex order (and so winding). */
+export function transformPoly(poly: readonly Vec2[], pos: Vec2, rotDeg: number): Vec2[] {
+  const [c, s] = cosSin(rotDeg);
+  return poly.map((p) => ({ x: pos.x + p.x * c - p.y * s, y: pos.y + p.x * s + p.y * c }));
+}
+
+/** The four corners of a local rectangle as a counter-clockwise polygon. */
+export function rectPoly(rect: LocalRect): Vec2[] {
+  const hw = rect.w / 2, hd = rect.d / 2;
+  return [
+    { x: rect.cx - hw, y: rect.cy - hd }, { x: rect.cx + hw, y: rect.cy - hd },
+    { x: rect.cx + hw, y: rect.cy + hd }, { x: rect.cx - hw, y: rect.cy + hd },
+  ];
+}
+
+/**
+ * A pie slice (the area a door sweeps) as a convex counter-clockwise polygon:
+ * the hinge point, then points along the arc from `startDeg` to `endDeg`
+ * (increasing, and under 180° so the slice stays convex). Arc points lie on the
+ * circle, so with 16 segments the polygon is within r × 0.0012 of the true
+ * arc: about 0.5 mm for a 450 mm door, below the 2 mm tolerance.
+ */
+export function sectorPoly(hinge: Vec2, r: number, startDeg: number, endDeg: number, segments = 16): Vec2[] {
+  const pts: Vec2[] = [{ x: hinge.x, y: hinge.y }];
+  for (let i = 0; i <= segments; i++) {
+    const a = ((startDeg + ((endDeg - startDeg) * i) / segments) * Math.PI) / 180;
+    pts.push({ x: hinge.x + r * Math.cos(a), y: hinge.y + r * Math.sin(a) });
+  }
+  return pts;
+}
+
 function project(poly: Vec2[], ax: number, ay: number): [number, number] {
   let min = Infinity, max = -Infinity;
   for (const p of poly) {
@@ -51,13 +82,13 @@ function project(poly: Vec2[], ax: number, ay: number): [number, number] {
 }
 
 /**
- * Penetration depth of two convex quadrilaterals in mm: 0 if they are
+ * Penetration depth of two convex polygons in mm: 0 if they are
  * separated or just touching, otherwise the smallest distance one would have
  * to move to un-overlap.
  *
  * This is the separating-axis test. Two convex shapes are disjoint exactly
- * when some axis exists where their shadows don't overlap, and for rectangles
- * only the edge normals need checking. Using the smallest shadow overlap as a
+ * when some axis exists where their shadows don't overlap, and for convex
+ * polygons only the edge normals need checking. Using the smallest shadow overlap as a
  * depth, instead of a yes/no answer, is what lets the engine ignore
  * sub-millimetre contact (see `eps` in ValidateOptions). It is also the reason
  * we never use axis-aligned bounding boxes: two items rotated 45° can have
@@ -66,8 +97,8 @@ function project(poly: Vec2[], ax: number, ay: number): [number, number] {
 export function penetrationDepth(a: Vec2[], b: Vec2[]): number {
   let depth = Infinity;
   for (const poly of [a, b]) {
-    for (let i = 0; i < 2; i++) { // a rectangle has two distinct edge directions
-      const p = poly[i]!, q = poly[i + 1]!;
+    for (let i = 0; i < poly.length; i++) { // every edge: rectangles repeat two directions, general convex shapes need all
+      const p = poly[i]!, q = poly[(i + 1) % poly.length]!;
       const ex = q.x - p.x, ey = q.y - p.y;
       const len = Math.hypot(ex, ey);
       if (len === 0) continue;
@@ -125,8 +156,8 @@ export function insideWithin(p: Vec2, poly: Vec2[], tol: number): boolean {
  */
 export function wallEntersRect(a: Vec2, b: Vec2, corners: Vec2[], tol: number): boolean {
   let tMin = 0, tMax = 1;
-  for (let i = 0; i < 4; i++) {
-    const p = corners[i]!, q = corners[(i + 1) % 4]!;
+  for (let i = 0; i < corners.length; i++) {
+    const p = corners[i]!, q = corners[(i + 1) % corners.length]!;
     const ex = q.x - p.x, ey = q.y - p.y;
     const len = Math.hypot(ex, ey);
     // Signed distance to this side, positive toward the interior of a CCW rectangle.

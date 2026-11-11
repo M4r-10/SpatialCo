@@ -1,8 +1,8 @@
-import { intervalOverlap, penetrationDepth, rectCorners, rectInsidePolygon } from "./geometry";
+import { intervalOverlap, penetrationDepth, rectCorners, rectInsidePolygon, transformPoly } from "./geometry";
 import { resolvePoses } from "./poses";
 import type { Pose } from "./poses";
 import type {
-  Basis, Issue, ItemSpec, Placement, RoomGeometry, RuleId, ValidateOptions, ValidationResult, Vec2,
+  Basis, Category, Issue, ItemSpec, Layer, Placement, RoomGeometry, RuleId, Severity, ValidateOptions, ValidationResult, Vec2,
 } from "./types";
 
 export const DEFAULT_OPTIONS: ValidateOptions = { eps: 2 };
@@ -17,6 +17,19 @@ interface WorldSolid {
   basis: Basis;
   walkable: boolean;
   overhead: boolean;
+  category: Category;
+}
+
+/** A clearance zone placed in the room. */
+interface WorldZone {
+  owner: string;
+  id: string;
+  poly: Vec2[];
+  z0: number;
+  z1: number;
+  allowed: readonly Category[];
+  exclusive: boolean;
+  basis: Basis;
 }
 
 function toWorld(
@@ -31,6 +44,24 @@ function toWorld(
       out.push({
         owner: p.id, id: s.id, corners: rectCorners(s.rect, pose.pos, pose.rotDeg),
         z0: pose.z + s.z0, z1: pose.z + s.z1, basis: s.basis, walkable: spec.walkable, overhead: !!s.overhead,
+        category: spec.category,
+      });
+    }
+  }
+  return out;
+}
+
+function zonesToWorld(
+  placements: Placement[], specs: ReadonlyMap<string, ItemSpec>, poses: ReadonlyMap<string, Pose>,
+): WorldZone[] {
+  const out: WorldZone[] = [];
+  for (const p of placements) {
+    const pose = poses.get(p.id);
+    if (!pose?.ok) continue;
+    for (const z of specs.get(p.specId)!.zones ?? []) {
+      out.push({
+        owner: p.id, id: z.id, poly: transformPoly(z.poly, pose.pos, pose.rotDeg),
+        z0: pose.z + z.z0, z1: pose.z + z.z1, allowed: z.allowedOccupants, exclusive: z.exclusive, basis: z.basis,
       });
     }
   }
@@ -57,15 +88,20 @@ export function validate(
   const solids = toWorld(placements, specs, poses).filter((s) => !s.walkable); // rugs never collide
   const issues = new Map<string, Issue>();
 
-  const add = (issue: Omit<Issue, "id" | "layer" | "severity"> & { items: string[] }): void => {
+  const add = (
+    issue: Omit<Issue, "id" | "layer" | "severity"> & { items: string[] },
+    kind: { layer: Layer; severity: Severity } = { layer: "physical", severity: "conflict" },
+  ): void => {
     const items = [...issue.items].sort();
-    const id = `${issue.rule}:${items.join("+")}`;
+    // A blocked zone is identified by whose zone it is as well as by the pair: a blocks b's drawers
+    // and b blocks a's drawers are two different problems.
+    const id = `${issue.rule}:${items.join("+")}${issue.zone ? `:${issue.zone}` : ""}`;
     const prev = issues.get(id);
     if (prev) { // one issue per rule per pair; keep the worst basis and the first region found
       prev.basis = worst(prev.basis, issue.basis);
       return;
     }
-    issues.set(id, { ...issue, items, id, layer: "physical", severity: "conflict" });
+    issues.set(id, { ...issue, items, id, ...kind });
   };
 
   // Item vs item. Decide per solid pair, then keep one issue per item pair.
@@ -175,6 +211,50 @@ export function validate(
       if (intervalOverlap(zLo, zHi, o.lo, o.hi) < eps) continue;
       add({ rule: "WALL_OPENING_CONFLICT", items: [p.id, o.key], region: mine[0]!.corners, basis });
     }
+  }
+
+  // ---- Access layer: can the item be used? Warnings, never blocks. ----
+  const zones = zonesToWorld(placements, specs, poses);
+  const access = { layer: "access", severity: "warning" } as const;
+
+  // A zone that runs into another item (unless that kind of item is allowed there), a wall,
+  // an obstacle, or out of the room.
+  for (const z of zones) {
+    const zoneKey = `${z.owner}/${z.id}`;
+    for (const s of solids) {
+      if (s.owner === z.owner || z.allowed.includes(s.category)) continue;
+      if (intervalOverlap(z.z0, z.z1, s.z0, s.z1) < eps) continue;
+      if (penetrationDepth(z.poly, s.corners) < eps) continue;
+      add({ rule: "ACCESS_BLOCKED", items: [z.owner, s.owner], zone: zoneKey, region: z.poly, basis: worst(worst(z.basis, s.basis), roomBasis) }, access);
+    }
+    for (const ob of room.obstacles) {
+      if (intervalOverlap(z.z0, z.z1, ob.z0, ob.z1) < eps) continue;
+      if (penetrationDepth(z.poly, rectCorners(ob.rect, ob.pos, ob.rotDeg)) < eps) continue;
+      add({ rule: "ACCESS_BLOCKED", items: [z.owner, `obstacle:${ob.id}`], zone: zoneKey, region: z.poly, basis: worst(z.basis, roomBasis) }, access);
+    }
+    if (!rectInsidePolygon(z.poly, room.outline, eps)) {
+      add({ rule: "ACCESS_BLOCKED", items: [z.owner, "wall"], zone: zoneKey, region: z.poly, basis: worst(z.basis, roomBasis) }, access);
+    }
+  }
+
+  // Two in-use zones of different items can't share space: both items could not be used at once.
+  // One issue per item pair; the canonical zone pair (lowest key) supplies the region.
+  const conflicts = new Map<string, { a: WorldZone; b: WorldZone; key: string }>();
+  for (let i = 0; i < zones.length; i++) {
+    for (let j = i + 1; j < zones.length; j++) {
+      let a = zones[i]!, b = zones[j]!;
+      if (a.owner === b.owner || !a.exclusive || !b.exclusive) continue;
+      if (intervalOverlap(a.z0, a.z1, b.z0, b.z1) < eps) continue;
+      if (penetrationDepth(a.poly, b.poly) < eps) continue;
+      if (a.owner > b.owner || (a.owner === b.owner && a.id > b.id)) [a, b] = [b, a];
+      const key = `${a.owner}/${a.id}|${b.owner}/${b.id}`;
+      const pair = `${a.owner}+${b.owner}`;
+      const prev = conflicts.get(pair);
+      if (!prev || key < prev.key) conflicts.set(pair, { a, b, key });
+    }
+  }
+  for (const [pair, c] of conflicts) {
+    add({ rule: "CLEARANCE_CONFLICT", items: pair.split("+"), region: c.a.poly, basis: worst(worst(c.a.basis, c.b.basis), roomBasis) }, access);
   }
 
   const sorted = [...issues.values()].sort(
