@@ -1,6 +1,8 @@
 import { rectCorners } from "./geometry";
 import { onWall, wallFrame } from "./openings";
-import type { ItemId, ItemSpec, Placement, RoomGeometry, UnsupportedReason, Vec2 } from "./types";
+import type { Basis, ItemId, ItemSpec, Placement, RoomGeometry, UnsupportedReason, Vec2 } from "./types";
+
+const worst = (a: Basis, b: Basis): Basis => (a === "unconfirmed" || b === "unconfirmed" ? "unconfirmed" : "confirmed");
 
 /** An item whose world pose is known. */
 export interface ResolvedPose {
@@ -9,6 +11,11 @@ export interface ResolvedPose {
   rotDeg: number;
   /** Height of the item's base above the floor. */
   z: number;
+  /**
+   * `unconfirmed` if the pose depends on a guess: a stacked item's height comes from its support's
+   * surface, which is only as trustworthy as the support's dimensions (and so on down the chain).
+   */
+  basis: Basis;
   /** Set for wall-mounted items. */
   wall?: { index: number; offset: number; halfW: number; len: number };
   /** The pose is known but the item's centre is past the edge of its surface. */
@@ -55,7 +62,7 @@ export function resolvePoses(
     const base = p.base ?? { kind: "floor" as const };
     switch (base.kind) {
       case "floor":
-        return { ok: true, pos: p.pos, rotDeg: p.rotDeg, z: 0 };
+        return { ok: true, pos: p.pos, rotDeg: p.rotDeg, z: 0, basis: "confirmed" };
 
       case "wall": {
         const cause = `wall:${base.wall}`;
@@ -72,6 +79,7 @@ export function resolvePoses(
           pos: onWall(frame, base.offset, depth / 2),
           rotDeg: (Math.atan2(nrm.x, -nrm.y) * 180) / Math.PI,
           z: base.mountZ,
+          basis: "confirmed",
           wall: { index: base.wall, offset: base.offset, halfW, len },
         };
       }
@@ -90,6 +98,7 @@ export function resolvePoses(
           pos: localToWorld(p.pos, parent.pos, parent.rotDeg),
           rotDeg: parent.rotDeg + p.rotDeg,
           z: parent.z + surface.z,
+          basis: worst(parent.basis, surface.basis),
           ...(!onSurface && { offSurface: { supportId: base.supportId } }),
         };
       }

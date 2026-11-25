@@ -25,6 +25,8 @@ export interface Solid {
   z0: Mm;
   z1: Mm;
   basis: Basis;
+  /** Keys of the item's params this part was built from. Which of them are guesses is read from `ItemSpec.params`. */
+  uses?: string[];
   /**
    * True for a part that is meant to have open space beneath it, such as a
    * desk top or a loft platform. Only these can produce LOW_CLEARANCE: another
@@ -61,10 +63,14 @@ export interface ClearanceZone {
   /** Height range above the item's base. */
   z0: Mm;
   z1: Mm;
+  /** Keys of the item's params this zone was built from. */
+  uses?: string[];
   /** Categories that may stand in the zone without blocking it (a desk's seating zone allows a chair). */
   allowedOccupants: Category[];
   /** In-use space that two different items cannot share (drawers, doors, seating). */
   exclusive: boolean;
+  /** Must be reachable from an entrance along a walkway (the walkway rule). */
+  needsWalkwayAccess: boolean;
   basis: Basis;
 }
 
@@ -74,6 +80,8 @@ export interface SupportSurface {
   rect: LocalRect;
   z: Mm;
   basis: Basis;
+  /** Keys of the item's params this surface was built from. */
+  uses?: string[];
 }
 
 /** Immutable description of a product variant, built by a category template. */
@@ -130,7 +138,10 @@ export interface Door {
   id: string;
   wall: number;
   offset: Mm;
+  /** Clear opening between the jambs. */
   width: Mm;
+  /** The door slab's width, which is how far it swings. Defaults to `width` when the leaf was not measured separately. */
+  leafWidth?: Mm;
   height: Mm;
   hinge: "left" | "right";
   swing: "in" | "out";
@@ -140,22 +151,33 @@ export interface Door {
 export interface Window { id: string; wall: number; offset: Mm; width: Mm; sill: Mm; top: Mm }
 
 export interface RoomGeometry {
+  /**
+   * Thickness of the baseboards (mm). Anything standing on the floor stops at the baseboard, not the wall, so
+   * floor items, stacked items and walkways use the outline moved inward by this much. Wall-mounted items hang
+   * above the baseboard and still sit against the wall surface. Absent means 0.
+   */
+  baseboard?: Mm;
   /** Counter-clockwise polygon. Walls are axis-aligned in practice, but nothing here requires it. */
   outline: Vec2[];
   ceiling: Mm;
   /** `estimated` room geometry makes every result unconfirmed. */
   basis: "verified" | "user-confirmed" | "estimated";
   obstacles: Obstacle[];
+  /**
+   * Absent means the room's doors are not known, and the walkway rule is skipped. Present
+   * (even empty) means they are known: with no entrance among them the room gets `ROOM_CONFIG`.
+   */
   doors?: Door[];
   windows?: Window[];
 }
 
 export type RuleId =
   | "COLLISION" | "LOW_CLEARANCE" | "OUT_OF_ROOM" | "UNSUPPORTED" | "WALL_OPENING_CONFLICT"
-  | "ACCESS_BLOCKED" | "CLEARANCE_CONFLICT" | "DOOR_BLOCKED" | "WINDOW_BLOCKED" | "ROOM_CONFIG";
+  | "ACCESS_BLOCKED" | "CLEARANCE_CONFLICT" | "DOOR_BLOCKED" | "WINDOW_BLOCKED" | "ROOM_CONFIG" | "WALKWAY_NARROW"
+  | "REVIEW_DIMENSIONS";
 
 /** What is wrong with a door or window definition (ROOM_CONFIG). */
-export type ConfigProblem = "missing-wall" | "invalid-size" | "past-wall-end";
+export type ConfigProblem = "missing-wall" | "invalid-size" | "past-wall-end" | "no-entrance";
 
 /**
  * Why an item has no valid support. `cascade` means its own support is the
@@ -178,6 +200,8 @@ export interface Issue {
   measured?: Mm;
   /** What the item needs. */
   required?: Mm;
+  /** Unit of `measured` and `required`: millimetres unless this says degrees (DOOR_BLOCKED: the door's opening angle). */
+  unit?: "mm" | "deg";
   basis: Basis;
   /** UNSUPPORTED only. */
   reason?: UnsupportedReason;
@@ -185,6 +209,8 @@ export interface Issue {
   zone?: string;
   /** ROOM_CONFIG only. */
   config?: ConfigProblem;
+  /** REVIEW_DIMENSIONS only: the guessed params that were used, which the user should confirm. */
+  params?: string[];
   /** UNSUPPORTED only: the root cause (a deleted support's id, the lowest id in a cycle, ...). */
   cause?: string;
 }
@@ -192,8 +218,45 @@ export interface Issue {
 export interface ValidateOptions {
   /** Overlaps smaller than this (mm) are ignored: touching is not colliding. */
   eps: Mm;
+  /** Narrowest walkway that counts as passable (mm): 762 = 30 inches. */
+  walkwayMin: Mm;
+  /** Floor items whose lowest part is below this height block walking (mm). Space under a lower loft is not walkable. */
+  walkHeadroom: Mm;
+  /** Walkway grid cell size (mm). Smaller is more precise and slower. A route may be this much narrower than `walkwayMin` before it is reported. */
+  gridMm: Mm;
+  /**
+   * A door that cannot open past this many degrees is completely blocked, which is an error (`conflict`);
+   * one that can open further but not fully (90°) is only a warning.
+   */
+  doorErrorAngle: number;
+  /**
+   * Run the walkway rule. It is the expensive one, so the editor can turn it off while an item is being
+   * dragged and run it once on drop. (Doors must be given for it to run: see `RoomGeometry.doors`.)
+   */
+  walkway: boolean;
+}
+
+/** A computed value and whether it rests only on confirmed inputs. */
+export interface Derived<T> {
+  value: T;
+  basis: Basis;
+}
+
+export interface ItemStatus {
+  item: ItemId;
+  /** Clear height under the item's lowest overhead part (a loft platform, a desk top), measured from the floor. */
+  clearUnder?: Derived<Mm>;
+  /**
+   * No physical problem, and none of the item's use zones is blocked, in conflict or unreachable.
+   * An item that merely blocks someone else's zone, or a door, is still usable itself.
+   */
+  usable: Derived<boolean>;
+  /** Guessed params that a rule evaluation actually used. The UI asks the user to confirm these. */
+  unconfirmedInputs: string[];
 }
 
 export interface ValidationResult {
   issues: Issue[];
+  /** One entry per placement, sorted by item id. */
+  status: ItemStatus[];
 }

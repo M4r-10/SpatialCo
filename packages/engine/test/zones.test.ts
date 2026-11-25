@@ -15,7 +15,10 @@ const spec = (id: string, cat: Category, w: number, d: number, h: number, extra 
 const specsOf = (...s: ItemSpec[]) => new Map(s.map((x) => [x.specId, x]));
 /** A placement whose id is also its spec id unless given. Front faces local -y; rot 180 faces +y. */
 const put = (id: string, x: number, y: number, rotDeg = 0, specId = id): Placement => ({ id, specId, pos: { x, y }, rotDeg });
-const ids = (r: ReturnType<typeof validate>) => r.issues.map((i) => i.id);
+// These tests are about zone rules. Guessed defaults (drawer depth, door count) are used here and each gets a
+// REVIEW_DIMENSIONS notice, which the 5b tests cover, so the helpers leave those out.
+const real = (r: ReturnType<typeof validate>) => r.issues.filter((i) => i.rule !== "REVIEW_DIMENSIONS");
+const ids = (r: ReturnType<typeof validate>) => real(r).map((i) => i.id);
 const only = (r: ReturnType<typeof validate>, rule: string) => r.issues.filter((i) => i.rule === rule).map((i) => i.id);
 
 // A 1000 x 500 x 900 dresser. Default drawer depth is 80% of 500 = 400.
@@ -193,7 +196,7 @@ describe("zones and the item that owns them", () => {
       specId: "odd", category: "other", params: {}, walkable: false,
       solids: [{ id: "body", rect: { cx: 0, cy: 0, w: 500, d: 500 }, z0: 0, z1: 500, basis: "confirmed" }],
       zones: [{
-        id: "z", kind: "front-access", z0: 0, z1: 500, allowedOccupants: [], exclusive: false, basis: "confirmed",
+        id: "z", kind: "front-access", z0: 0, z1: 500, allowedOccupants: [], exclusive: false, needsWalkwayAccess: false, basis: "confirmed",
         poly: [{ x: -250, y: -250 }, { x: 250, y: -250 }, { x: 250, y: 250 }, { x: -250, y: 250 }],
       }],
     };
@@ -266,10 +269,10 @@ describe("zone provenance (spec 46-48)", () => {
   it("a default drawer depth makes the warning unconfirmed; confirming the same value flips only the label", () => {
     const guessed = at(spec("dresser", "dresser", 1000, 500, 900)); // 80% of 500 = 400 by default
     const sure = at(spec("dresser", "dresser", 1000, 500, 900, { drawerDepth: confirmed(400) }));
-    expect(guessed.issues).toHaveLength(1);
-    expect(guessed.issues[0]!.basis).toBe("unconfirmed");
-    expect(sure.issues[0]!.basis).toBe("confirmed");
-    expect({ ...guessed.issues[0]!, basis: "x" }).toEqual({ ...sure.issues[0]!, basis: "x" });
+    expect(real(guessed)).toHaveLength(1);
+    expect(real(guessed)[0]!.basis).toBe("unconfirmed");
+    expect(real(sure)[0]!.basis).toBe("confirmed");
+    expect({ ...real(guessed)[0]!, basis: "x" }).toEqual({ ...real(sure)[0]!, basis: "x" });
   });
 
   it("an estimated room makes every zone issue unconfirmed", () => {
@@ -281,11 +284,11 @@ describe("zone provenance (spec 46-48)", () => {
   it("an unconfirmed door count makes wardrobe warnings unconfirmed", () => {
     const w = spec("w", "wardrobe", 1200, 600, 2000);
     const r = validate(room(), [put("w", 2000, 700, 0)], specsOf(w));
-    expect(r.issues.every((i) => i.basis === "unconfirmed")).toBe(true);
+    expect(real(r).every((i) => i.basis === "unconfirmed")).toBe(true);
     const w2 = spec("w", "wardrobe", 1200, 600, 2000, { doors: confirmed(2), doorW: confirmed(600) });
     const r2 = validate(room(), [put("w", 2000, 700, 0)], specsOf(w2));
-    expect(r2.issues).toHaveLength(2);
-    expect(r2.issues.every((i) => i.basis === "confirmed")).toBe(true);
+    expect(real(r2)).toHaveLength(2);
+    expect(real(r2).every((i) => i.basis === "confirmed")).toBe(true);
   });
 });
 

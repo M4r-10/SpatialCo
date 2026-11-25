@@ -5,3 +5,6 @@ export * from "./templates";
 export * from "./validate";
 export * from "./poses";
 export * from "./openings";
+export * from "./walkway";
+export * from "./world";
+export * from "./measure";

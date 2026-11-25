@@ -191,3 +191,79 @@ export function rectInsidePolygon(corners: Vec2[], room: Vec2[], tol: number): b
   }
   return true;
 }
+
+/** Where the infinite lines through p-q and a-b cross. The caller guarantees they are not parallel. */
+function lineCross(p: Vec2, q: Vec2, a: Vec2, b: Vec2): Vec2 {
+  const dx1 = q.x - p.x, dy1 = q.y - p.y, dx2 = b.x - a.x, dy2 = b.y - a.y;
+  const t = ((a.x - p.x) * dy2 - (a.y - p.y) * dx2) / (dx1 * dy2 - dy1 * dx2);
+  return { x: p.x + t * dx1, y: p.y + t * dy1 };
+}
+
+/**
+ * The part of `subject` inside the convex counter-clockwise polygon `clip` (Sutherland-Hodgman).
+ * The subject may be any simple polygon, but the result is only exact for a convex subject.
+ * Empty if they do not overlap.
+ */
+export function clipPolygon(subject: readonly Vec2[], clip: readonly Vec2[]): Vec2[] {
+  let out: Vec2[] = [...subject];
+  for (let i = 0; i < clip.length && out.length > 0; i++) {
+    const a = clip[i]!, b = clip[(i + 1) % clip.length]!;
+    const inside = (p: Vec2) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= 0;
+    const input = out;
+    out = [];
+    for (let j = 0; j < input.length; j++) {
+      const cur = input[j]!, prev = input[(j + input.length - 1) % input.length]!;
+      const curIn = inside(cur), prevIn = inside(prev);
+      if (curIn) {
+        if (!prevIn) out.push(lineCross(prev, cur, a, b));
+        out.push(cur);
+      } else if (prevIn) out.push(lineCross(prev, cur, a, b));
+    }
+  }
+  return out;
+}
+
+function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  const o = (p: Vec2, q: Vec2, r: Vec2) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+}
+
+/** Shortest distance between segments a-b and c-d: 0 if they cross, otherwise reached at an endpoint. */
+export function segmentDistance(a: Vec2, b: Vec2, c: Vec2, d: Vec2): number {
+  if (segmentsCross(a, b, c, d)) return 0;
+  return Math.min(distToSegment(a, c, d), distToSegment(b, c, d), distToSegment(c, a, b), distToSegment(d, a, b));
+}
+
+/** Shortest distance between two convex polygons: 0 if they touch or overlap. */
+export function polygonDistance(a: readonly Vec2[], b: readonly Vec2[]): number {
+  if (penetrationDepth(a as Vec2[], b as Vec2[]) > 0) return 0;
+  let best = Infinity;
+  for (let i = 0; i < a.length; i++) {
+    for (let j = 0; j < b.length; j++) {
+      const d = segmentDistance(a[i]!, a[(i + 1) % a.length]!, b[j]!, b[(j + 1) % b.length]!);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * A counter-clockwise polygon moved inward by `d` on every side: each edge slides along its inward
+ * normal and neighbouring edges are re-joined at their crossing (a mitred offset). Meant for room
+ * outlines (the floor you can use inside baseboards); it assumes no feature is narrower than 2d.
+ */
+export function insetPolygon(poly: readonly Vec2[], d: number): Vec2[] {
+  if (d === 0) return poly.map((p) => ({ ...p }));
+  const n = poly.length;
+  const shifted = (i: number): [Vec2, Vec2] => { // edge i (poly[i] -> poly[i+1]) moved inward
+    const p = poly[i]!, q = poly[(i + 1) % n]!;
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    const nx = -(q.y - p.y) / len, ny = (q.x - p.x) / len;
+    return [{ x: p.x + nx * d, y: p.y + ny * d }, { x: q.x + nx * d, y: q.y + ny * d }];
+  };
+  return poly.map((_, i) => {
+    const [a1, b1] = shifted((i + n - 1) % n), [a2, b2] = shifted(i);
+    const cross = (b1.x - a1.x) * (b2.y - a2.y) - (b1.y - a1.y) * (b2.x - a2.x);
+    return Math.abs(cross) < 1e-9 ? a2 : lineCross(a1, b1, a2, b2); // collinear neighbours: just the shifted vertex
+  });
+}

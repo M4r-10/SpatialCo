@@ -25,14 +25,20 @@ function basisOf(...params: Param[]): Basis {
   return params.every((p) => isConfirmed(p.source)) ? "confirmed" : "unconfirmed";
 }
 
+/** What a part of an item was built from: the keys of its params, and whether any of them is a guess. */
+interface Dep {
+  basis: Basis;
+  uses: string[];
+}
+
 export interface Dims {
   w: Param;
   d: Param;
   h: Param;
 }
 
-function box(id: string, w: number, d: number, z0: number, z1: number, basis: Basis, cx = 0, cy = 0, overhead = false): Solid {
-  return { id, rect: { cx, cy, w, d }, z0, z1, basis, ...(overhead && { overhead }) };
+function box(id: string, w: number, d: number, z0: number, z1: number, dep: Dep, cx = 0, cy = 0, overhead = false): Solid {
+  return { id, rect: { cx, cy, w, d }, z0, z1, basis: dep.basis, uses: dep.uses, ...(overhead && { overhead }) };
 }
 
 type Extra = Record<string, Param>;
@@ -58,9 +64,13 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
   const W = w.value, D = d.value, H = h.value;
   let solids: Solid[];
   const zones: ClearanceZone[] = [];
+  /** The basis and param keys of a part built from the named params (which must exist by now). */
+  const dep = (...keys: string[]): Dep => ({ basis: basisOf(...keys.map((k) => params[k]!)), uses: keys });
   const zone = (
-    id: string, kind: ZoneKind, poly: ClearanceZone["poly"], z1: number, basis: Basis, allowedOccupants: Category[] = [],
-  ): void => { zones.push({ id, kind, poly, z0: 0, z1, allowedOccupants, exclusive: EXCLUSIVE[kind], basis }); };
+    id: string, kind: ZoneKind, poly: ClearanceZone["poly"], z1: number, from: Dep, allowedOccupants: Category[] = [],
+  ): void => {
+    zones.push({ id, kind, poly, z0: 0, z1, allowedOccupants, exclusive: EXCLUSIVE[kind], needsWalkwayAccess: true, basis: from.basis, uses: from.uses });
+  };
   const front = (depth: number, width: number) => rectPoly({ cx: 0, cy: -D / 2 - depth / 2, w: width, d: depth });
 
   switch (category) {
@@ -70,9 +80,9 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
       const kneeW = extra.kneeW ?? defaulted(Math.max(0, W - 400));
       params.kneeH = kneeH;
       params.kneeW = kneeW;
-      const b = basisOf(w, d, h, kneeH, kneeW);
+      const b = dep("w", "d", "h", "kneeH", "kneeW");
       const pedW = (W - kneeW.value) / 2;
-      solids = [box("top", W, D, kneeH.value, H, basisOf(w, d, h, kneeH), 0, 0, true)];
+      solids = [box("top", W, D, kneeH.value, H, dep("w", "d", "h", "kneeH"), 0, 0, true)];
       if (pedW > 0) {
         const off = W / 2 - pedW / 2;
         solids.push(box("pedestal-l", pedW, D, 0, kneeH.value, b, -off), box("pedestal-r", pedW, D, 0, kneeH.value, b, off));
@@ -88,14 +98,14 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
       const backD = extra.backD ?? defaulted(100);
       const armTop = extra.armTop ?? defaulted(0); // 0 = no armrests
       Object.assign(params, { seatH, backD, armTop });
-      const b = basisOf(w, d, h, seatH, backD);
+      const b = dep("w", "d", "h", "seatH", "backD");
       const seatDepth = D - backD.value;
       solids = [
         box("seat", W, seatDepth, seatH.value - 80, seatH.value, b, 0, -D / 2 + seatDepth / 2),
         box("back", W, backD.value, seatH.value, H, b, 0, D / 2 - backD.value / 2),
       ];
       if (armTop.value > seatH.value) {
-        const ab = basisOf(w, d, h, seatH, backD, armTop);
+        const ab = dep("w", "d", "h", "seatH", "backD", "armTop");
         solids.push(
           box("arm-l", 50, seatDepth, seatH.value, armTop.value, ab, -W / 2 + 25, -D / 2 + seatDepth / 2),
           box("arm-r", 50, seatDepth, seatH.value, armTop.value, ab, W / 2 - 25, -D / 2 + seatDepth / 2),
@@ -109,19 +119,19 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
       const loftClear = extra.loftClear ?? defaulted(0);
       params.loftClear = loftClear;
       const lc = Math.min(loftClear.value, H - 1);
-      solids = [box("platform", W, D, lc, H, basisOf(w, d, h, loftClear), 0, 0, lc > 0)];
+      solids = [box("platform", W, D, lc, H, dep("w", "d", "h", "loftClear"), 0, 0, lc > 0)];
       // You get in from a long side: the front if the bed is wider than deep, otherwise the left.
       const ad = ZONE_DEFAULTS.bedAccessDepth;
       const side = W >= D ? front(ad, W) : rectPoly({ cx: -W / 2 - ad / 2, cy: 0, w: ad, d: D });
-      zone("access", "bed-access", side, H, basisOf(w, d, h));
+      zone("access", "bed-access", side, H, dep("w", "d", "h"));
       break;
     }
     case "dresser": {
       // Drawers pull out of the front. Listings rarely say how far, so this is usually a guess.
       const drawerDepth = extra.drawerDepth ?? defaulted(D * 0.8);
       params.drawerDepth = drawerDepth;
-      solids = [box("body", W, D, 0, H, basisOf(w, d, h))];
-      zone("drawers", "drawer", front(drawerDepth.value, W), H, basisOf(w, d, h, drawerDepth));
+      solids = [box("body", W, D, 0, H, dep("w", "d", "h"))];
+      zone("drawers", "drawer", front(drawerDepth.value, W), H, dep("w", "d", "h", "drawerDepth"));
       break;
     }
     case "wardrobe": {
@@ -130,8 +140,8 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
       const doorW = extra.doorW ?? defaulted(W / doors.value);
       params.doors = doors;
       params.doorW = doorW;
-      solids = [box("body", W, D, 0, H, basisOf(w, d, h))];
-      const zb = basisOf(w, d, h, doors, doorW);
+      solids = [box("body", W, D, 0, H, dep("w", "d", "h"))];
+      const zb = dep("w", "d", "h", "doors", "doorW");
       for (let i = 0; i < doors.value; i++) {
         // Doors tile the front in equal slots; `doorW` is how far each leaf swings. They normally match,
         // but if a listing's leaf is wider than its slot the hinges stay on the wardrobe and the sweeps overlap.
@@ -146,17 +156,17 @@ export function buildSpec(specId: string, category: Category, dims: Dims, extra:
     }
     case "fridge":
     case "storage": {
-      solids = [box("body", W, D, 0, H, basisOf(w, d, h))];
-      zone("front", "front-access", front(ZONE_DEFAULTS.frontAccessDepth, W), H, basisOf(w, d, h));
+      solids = [box("body", W, D, 0, H, dep("w", "d", "h"))];
+      zone("front", "front-access", front(ZONE_DEFAULTS.frontAccessDepth, W), H, dep("w", "d", "h"));
       break;
     }
     default:
-      solids = [box("body", W, D, 0, H, basisOf(w, d, h))];
+      solids = [box("body", W, D, 0, H, dep("w", "d", "h"))];
   }
 
   // Things you can put stuff on: the footprint at the item's full height.
   const surfaces: SupportSurface[] = SURFACE_CATEGORIES.has(category)
-    ? [{ id: "top", rect: { cx: 0, cy: 0, w: W, d: D }, z: H, basis: basisOf(w, d, h) }]
+    ? [{ id: "top", rect: { cx: 0, cy: 0, w: W, d: D }, z: H, basis: dep("w", "d", "h").basis, uses: ["w", "d", "h"] }]
     : [];
 
   return { specId, category, params, solids, surfaces, zones, walkable: category === "rug" };

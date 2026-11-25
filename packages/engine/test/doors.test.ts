@@ -200,25 +200,28 @@ describe("DOOR_BLOCKED", () => {
 });
 
 describe("ROOM_CONFIG: malformed doors and windows are reported, not silently skipped", () => {
+  // A valid entrance elsewhere, so each test below is about its one malformed opening (a room whose only
+  // doors are malformed also has no usable entrance, which the walkway tests cover).
+  const spare = door({ id: "spare", wall: 2, offset: 2000 });
   it("a door or window on a wall that does not exist", () => {
-    const r = validate(room({ doors: [door({ wall: 9 })], windows: [win({ wall: -1 })] }), [], specsOf());
+    const r = validate(room({ doors: [door({ wall: 9 }), spare], windows: [win({ wall: -1 })] }), [], specsOf());
     expect(ids(r)).toEqual(["ROOM_CONFIG:door:d1", "ROOM_CONFIG:window:w1"]);
     expect(r.issues.map((i) => i.config)).toEqual(["missing-wall", "missing-wall"]);
     expect(r.issues.every((i) => i.severity === "info" && i.basis === "confirmed")).toBe(true);
   });
 
   it("zero or negative size", () => {
-    const r = validate(room({ doors: [door({ width: 0 })], windows: [win({ top: 900 })] }), [], specsOf());
+    const r = validate(room({ doors: [door({ width: 0 }), spare], windows: [win({ top: 900 })] }), [], specsOf());
     expect(r.issues.map((i) => i.config)).toEqual(["invalid-size", "invalid-size"]);
-    expect(ids(validate(room({ doors: [door({ height: 0 })] }), [], specsOf()))).toEqual(["ROOM_CONFIG:door:d1"]);
+    expect(ids(validate(room({ doors: [door({ height: 0 }), spare] }), [], specsOf()))).toEqual(["ROOM_CONFIG:door:d1"]);
   });
 
   it("an opening that runs past the end of its wall", () => {
     // Wall 0 is 4000 long: an 800 wide door centred at 3800 spans 3400..4200.
-    expect(validate(room({ doors: [door({ offset: 3800 })] }), [], specsOf()).issues[0]).toMatchObject({ rule: "ROOM_CONFIG", config: "past-wall-end" });
-    expect(ids(validate(room({ doors: [door({ offset: 3600 })] }), [], specsOf()))).toEqual([]); // ends exactly at the corner
-    expect(ids(validate(room({ doors: [door({ offset: 400 })] }), [], specsOf()))).toEqual([]);
-    expect(ids(validate(room({ doors: [door({ offset: 300 })] }), [], specsOf()))).toEqual(["ROOM_CONFIG:door:d1"]);
+    expect(validate(room({ doors: [door({ offset: 3800 }), spare] }), [], specsOf()).issues[0]).toMatchObject({ rule: "ROOM_CONFIG", config: "past-wall-end" });
+    expect(ids(validate(room({ doors: [door({ offset: 3600 }), spare] }), [], specsOf()))).toEqual([]); // ends exactly at the corner
+    expect(ids(validate(room({ doors: [door({ offset: 400 }), spare] }), [], specsOf()))).toEqual([]);
+    expect(ids(validate(room({ doors: [door({ offset: 300 }), spare] }), [], specsOf()))).toEqual(["ROOM_CONFIG:door:d1"]);
   });
 
   it("a malformed door is not checked for blocking, and the rest still are", () => {
@@ -227,19 +230,19 @@ describe("ROOM_CONFIG: malformed doors and windows are reported, not silently sk
   });
 
   it("an opening overshooting its wall by 1 mm is fine (tolerance); by 3 mm it is reported, at either end", () => {
-    expect(ids(validate(room({ doors: [door({ offset: 3601 })] }), [], specsOf()))).toEqual([]);
-    expect(ids(validate(room({ doors: [door({ offset: 3603 })] }), [], specsOf()))).toEqual(["ROOM_CONFIG:door:d1"]);
-    expect(ids(validate(room({ doors: [door({ offset: 399 })] }), [], specsOf()))).toEqual([]);
-    expect(ids(validate(room({ doors: [door({ offset: 397 })] }), [], specsOf()))).toEqual(["ROOM_CONFIG:door:d1"]);
+    expect(ids(validate(room({ doors: [door({ offset: 3601 }), spare] }), [], specsOf()))).toEqual([]);
+    expect(ids(validate(room({ doors: [door({ offset: 3603 }), spare] }), [], specsOf()))).toEqual(["ROOM_CONFIG:door:d1"]);
+    expect(ids(validate(room({ doors: [door({ offset: 399 }), spare] }), [], specsOf()))).toEqual([]);
+    expect(ids(validate(room({ doors: [door({ offset: 397 }), spare] }), [], specsOf()))).toEqual(["ROOM_CONFIG:door:d1"]);
   });
 
   it("a door that runs past its wall is reported but not checked for blocking (its swing would be a guess)", () => {
     // Offset 3800 spans 3400..4200 on a 4000 wall; hinged at 4200 its swing would reach x 3400..4200: an item at (3700,300) is in it.
     const d = door({ offset: 3800, hinge: "right" });
-    const r = validate(room({ doors: [d] }), [put("s", 3700, 300)], specsOf(small));
+    const r = validate(room({ doors: [d, spare] }), [put("s", 3700, 300)], specsOf(small));
     expect(ids(r)).toEqual(["ROOM_CONFIG:door:d1"]);
     // The same door moved fully inside the wall is checked.
-    const ok = validate(room({ doors: [{ ...d, offset: 3500 }] }), [put("s", 3400, 300)], specsOf(small));
+    const ok = validate(room({ doors: [{ ...d, offset: 3500 }, spare] }), [put("s", 3400, 300)], specsOf(small));
     expect(ids(ok)).toEqual(["DOOR_BLOCKED:door:d1+s"]);
   });
 
