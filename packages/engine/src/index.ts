@@ -8,3 +8,4 @@ export * from "./openings";
 export * from "./walkway";
 export * from "./world";
 export * from "./measure";
+export * from "./inches";

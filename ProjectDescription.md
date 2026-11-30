@@ -37,7 +37,7 @@ The primary users are students sharing a dorm or apartment, starting with UCI ho
 
 1. **Set up the room.** One roommate picks a UCI room template, or draws the room by hand or over an uploaded floor plan, then checks it. They invite the others with a link.
 2. **Find furniture.** Each roommate pastes product links. The app extracts what it can, asks them to confirm dimensions and variant, and adds the item to the room's shared catalog.
-3. **Try it in 2D and 3D.** They arrange items top-down, inspect them in 3D, and walk through the room, with fit and clearance warnings throughout.
+3. **Arrange it in 3D.** The room is drawn once in 2D. Furniture is then placed and arranged in the 3D planner, which they can also walk through, with fit and clearance warnings throughout.
 4. **Agree on a layout.** Everyone edits the same live room. Anyone can save a snapshot as an option, and roommates 👍 the ones they like.
 5. **Buy with confidence.** The final layout doubles as a shopping list with sizes and costs, leaving out furniture the room already provides.
 
@@ -45,9 +45,9 @@ The primary users are students sharing a dorm or apartment, starting with UCI ho
 
 | Feature | What it does |
 | --- | --- |
-| Room setup | A manual editor (rectangle with push and pull walls, doors, windows, outlets, obstacles), a floor plan underlay with scale calibration and wall tracing, and a template library seeded from UCI layouts and their provided furniture. |
-| 2D plan editor | The primary editor: drag, rotate and snap furniture to walls, with warnings drawn on the floor. |
-| 3D orbit view | Inspect the actual appearance and proportions of items, with basic placement adjustments. |
+| Room setup | A manual editor (rectangle with push and pull walls, doors, windows, obstacles), a floor plan underlay with scale calibration and wall tracing, and a template library seeded from UCI layouts and their provided furniture. |
+| 2D room builder | Draws the room: right-angled walls, doors, windows and fixed obstacles. Outlets are not tracked. |
+| 3D planner | The main editor: add, drag, rotate and snap furniture to walls in 3D, with errors and warnings drawn on the floor. A drop that creates a new error is rejected. |
 | Walkthrough | First-person preview (WASD and mouse on desktop). Preview only, no editing. |
 | Furniture catalog | A shared panel of imported items and provided furniture, filterable by size, price and whether the item fits the room. |
 | Constraint checks | Advisory warnings in real time: collisions, door swing, drawer and door clearance, chair space, walkway width and low clearance. Includes lofted beds, stacking and wall-mounted shelves. Warnings never block placement. |
@@ -63,7 +63,6 @@ A room is an **axis-aligned polygon** of walls: start from a rectangle, then pus
 
 - **Doors** with hinge side, swing direction and whether they are an entrance
 - **Windows** with sill height
-- **Outlets**, which are displayed but not validated in v1
 - **Obstacles** (radiators, columns) as boxes
 - **A single ceiling height**
 
@@ -185,7 +184,7 @@ The relational database holds accounts, catalog and metadata. **Live room state,
 | Room | id, owner, name, template of origin, validation options (walkway minimum and similar) |
 | Room member | room, user, role (owner or editor) |
 | Invite | room, token, expires at, revoked |
-| Room geometry (inside the Yjs doc) | outline polygon, ceiling height, doors, windows, outlets, obstacles, geometry basis (`verified`, `user-confirmed`, `estimated`) |
+| Room geometry (inside the Yjs doc) | outline polygon, ceiling height, doors, windows, obstacles, geometry basis (`verified`, `user-confirmed`, `estimated`) |
 | Room updates | room, Yjs update blob, created at (compacted periodically) |
 | Snapshot | id, room, name, author, frozen Yjs state, created at |
 | Snapshot reaction | snapshot, user (👍) |
@@ -213,15 +212,15 @@ Phases are in build order and not tied to dates. Each milestone is useful on its
 | --- | --- | --- |
 | **M0** | **Spikes** (time-boxed): no-card signups for each service; a Realtime latency prototype; the 20-product image-to-3D evaluation with license checks; a review of how usable UCI floor plans are | Make go or no-go decisions with data |
 | **M1** | **Constraint engine package** built against the spec's required tests | — (library only) |
-| **M2** | **Single-user 2D editor:** manual room editor, typed-dimension items as placeholders, live warnings | Plan your real room alone |
-| **M3** | **Collaboration:** auth, invites, Yjs sync, presence, snapshots with 👍 | Plan it with roommates |
-| **M4** | **3D orbit view and walkthrough,** with performance budgets | See it in 3D |
+| **M2** | **2D room builder:** draw and edit the room, save and export | Model your real room |
+| **M3** | **3D planner and walkthrough:** typed-dimension items as placeholders, live errors and warnings, performance budgets | Plan your real room alone |
+| **M4** | **Collaboration:** auth, invites, Yjs sync, presence, snapshots with 👍 | Plan it with roommates |
 | **M5** | **URL import** with the screenshot fallback and a confirm step | Add real products by link |
 | **M6** | **Generation worker,** the acceptance step, caching and provenance | See your actual desk, not a placeholder |
 | **M7** | **Plan underlay with tracing, plus UCI templates** | Set up a room in minutes |
 | **M8** | **Shopping list,** polish and a metrics/admin page | Buy with confidence |
 
-The core value (plan a real room together with trustworthy fit checks) exists at M3.
+The core value (plan a real room together with trustworthy fit checks) exists at M4.
 
 **v1 is done** when you and your roommates have planned your actual UCI room with the app and every metric below has a measured value.
 

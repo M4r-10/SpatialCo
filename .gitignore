@@ -9,3 +9,4 @@ dist/
 !.env.example
 bench/results/*.local.json
 bench/
+apps/web/src/sample/*.local.json
